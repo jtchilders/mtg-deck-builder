@@ -8,22 +8,45 @@ import pandas as pd
 import argparse
 import logging
 from typing import List, Optional
+import os
+import sys
+
+# Make the repository root importable so the top-level `deck_builder` module is
+# found whether this file is run as `python src/collection_filter.py` or
+# `python -m src.collection_filter` from the repository root.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+   sys.path.insert(0, _REPO_ROOT)
+
 from deck_builder import load_collection, print_card_details
+from src import deck_rules as rules
 
 # Set up logging (will be configured by the main script)
 logger = logging.getLogger(__name__)
 
 def filter_by_color(df: pd.DataFrame, colors: List[str]) -> pd.DataFrame:
-   """Filter cards by color"""
+   """Filter cards by colour identity.
+
+   Keeps only cards whose colour identity is a non-empty subset of ``colors``.
+   The previous substring match let an off-colour W/G card through a W/U filter;
+   colourless cards are excluded by design.
+   """
    if not colors:
       return df
-   
-   # Create a mask for each color
-   mask = pd.Series([False] * len(df), index=df.index)
-   for color in colors:
-      mask |= df['colors'].str.contains(color, na=False)
-   
-   return df[mask]
+
+   wanted = {color.upper() for color in colors}
+   if 'color_identity' in df.columns:
+      identity = df['color_identity']
+   elif 'colors' in df.columns:
+      identity = df['colors']
+   else:
+      return df
+
+   def matches(value):
+      card_colors = rules.parse_colors(value)
+      return bool(card_colors) and card_colors <= wanted
+
+   return df[identity.map(matches)]
 
 def filter_by_cmc(df: pd.DataFrame, min_cmc: Optional[float] = None, max_cmc: Optional[float] = None) -> pd.DataFrame:
    """Filter cards by converted mana cost"""

@@ -8,16 +8,27 @@ strategy analysis, strengths, weaknesses, and usage tips for the deck.
 
 import argparse
 import logging
-import pandas as pd
-import sys
 import os
-from typing import Dict, List, Tuple, Any
+import sys
 from datetime import datetime
+from typing import Any, Dict
 
-# Add src to path for imports
-sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
+import pandas as pd
 
-from llm_client import chat_prompt
+from src.llm_client import DEFAULT_MODEL, chat_prompt
+
+# Columns the analysis reads but that a plain decklist may not contain.
+OPTIONAL_COLUMNS = ['Rarity', 'Power', 'Toughness', 'Oracle Text']
+
+
+def _clean(value) -> str:
+   """Return a printable string, mapping NaN/None to an empty string."""
+   if value is None:
+      return ""
+   if isinstance(value, float) and pd.isna(value):
+      return ""
+   text = str(value)
+   return "" if text.lower() == "nan" else text
 
 
 def setup_logging(verbose: bool = False) -> None:
@@ -58,6 +69,11 @@ def read_deck_csv(file_path: str) -> pd.DataFrame:
       
       if missing_columns:
          raise ValueError(f"Missing required columns: {missing_columns}")
+      
+      # Ensure the optional columns the analysis reads actually exist
+      for column in OPTIONAL_COLUMNS:
+         if column not in df.columns:
+            df[column] = ''
       
       # Convert Quantity to numeric, handling any non-numeric values
       df['Quantity'] = pd.to_numeric(df['Quantity'], errors='coerce').fillna(1).astype(int)
@@ -109,25 +125,36 @@ def analyze_deck_structure(df: pd.DataFrame) -> Dict[str, Any]:
    cmc_data = df[df['CMC'] > 0]  # Exclude lands
    cmc_counts = cmc_data.groupby('CMC')['Quantity'].sum().to_dict()
    analysis['mana_curve'] = cmc_counts
-   analysis['avg_cmc'] = (cmc_data['CMC'] * cmc_data['Quantity']).sum() / cmc_data['Quantity'].sum()
+   cmc_quantity = cmc_data['Quantity'].sum()
+   if cmc_quantity > 0:
+      analysis['avg_cmc'] = (cmc_data['CMC'] * cmc_data['Quantity']).sum() / cmc_quantity
+   else:
+      # All-land (or all-zero-CMC) deck: no average to compute
+      analysis['avg_cmc'] = 0.0
    
    # Category analysis
    category_counts = df.groupby('Category')['Quantity'].sum().to_dict()
    analysis['categories'] = category_counts
    
-   # Rarity analysis
-   rarity_counts = df.groupby('Rarity')['Quantity'].sum().to_dict()
+   # Rarity analysis (optional column)
+   if 'Rarity' in df.columns and df['Rarity'].astype(str).str.strip().ne('').any():
+      rarity_counts = df.groupby('Rarity')['Quantity'].sum().to_dict()
+   else:
+      rarity_counts = {}
    analysis['rarities'] = rarity_counts
    
    # Land count
    land_df = df[df['Category'] == 'lands']
    analysis['land_count'] = land_df['Quantity'].sum() if not land_df.empty else 0
-   analysis['land_ratio'] = analysis['land_count'] / analysis['total_cards']
    
    # Creature analysis
    creature_df = df[df['Category'] == 'creatures']
    analysis['creature_count'] = creature_df['Quantity'].sum() if not creature_df.empty else 0
-   analysis['creature_ratio'] = analysis['creature_count'] / analysis['total_cards']
+   
+   # Ratios (guard against an empty deck file)
+   total_cards = analysis['total_cards']
+   analysis['land_ratio'] = analysis['land_count'] / total_cards if total_cards else 0.0
+   analysis['creature_ratio'] = analysis['creature_count'] / total_cards if total_cards else 0.0
    
    return analysis
 
@@ -185,15 +212,16 @@ Rarity Breakdown:
       card_list += f"\n{category.upper()}:\n"
       
       for _, row in category_df.iterrows():
-         card_list += f"- {row['Quantity']}x {row['Name']} ({row['Mana Cost']}) - {row['Type']}"
-         if pd.notna(row['Power']) and pd.notna(row['Toughness']):
-            card_list += f" - {row['Power']}/{row['Toughness']}"
-         card_list += f"\n  Oracle Text: {row['Oracle Text']}\n"
+         card_list += f"- {row['Quantity']}x {row['Name']} ({_clean(row.get('Mana Cost'))}) - {_clean(row.get('Type'))}"
+         power, toughness = _clean(row.get('Power')), _clean(row.get('Toughness'))
+         if power and toughness:
+            card_list += f" - {power}/{toughness}"
+         card_list += f"\n  Oracle Text: {_clean(row.get('Oracle Text'))}\n"
    
    return header + card_list
 
 
-def generate_deck_analysis(df: pd.DataFrame, analysis: Dict[str, Any], model: str = 'gpt-4o-mini', temperature: float = 0.7) -> str:
+def generate_deck_analysis(df: pd.DataFrame, analysis: Dict[str, Any], model: str = DEFAULT_MODEL, temperature: float = 0.7) -> str:
    """
    Generate comprehensive deck analysis using LLM
    
@@ -318,8 +346,8 @@ Examples:
    )
 
    parser.add_argument('--openai-model',
-                      default='gpt-4o-mini',
-                      help='OpenAI model to use (default: gpt-4o-mini)')
+                      default=DEFAULT_MODEL,
+                      help=f'OpenAI model to use (default: {DEFAULT_MODEL})')
    parser.add_argument('--openai-temperature',
                       type=float,
                       default=0.7,
@@ -384,4 +412,4 @@ Examples:
 
 
 if __name__ == "__main__":
-   main() 
+   main()

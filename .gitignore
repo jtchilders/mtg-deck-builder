@@ -45,4 +45,6 @@ ENV/
 Thumbs.db
 
 # Project specific
-enrichment_progress.json 
+enrichment_progress.json
+.llm_cache.json
+.pytest_cache/ 

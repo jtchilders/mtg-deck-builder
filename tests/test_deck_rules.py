@@ -321,3 +321,26 @@ def test_assemble_deck_requires_at_least_one_colour(collection):
 def test_normalize_strategy_respects_a_small_deck_size():
     strategy = dr.normalize_strategy({"creatures": 10, "lands": 24}, deck_size=20)
     assert sum(strategy.values()) == 20
+
+
+def test_any_colour_land_detection_ignores_quoted_token_text():
+    df = pd.DataFrame(
+        [
+            _row("Command Tower", 1, "", "Land", "{T}: Add one mana of any color.", 0, "", "W,U,B,R,G", "rare"),
+            _row(
+                "Exotic Orchard", 1, "", "Land",
+                "{T}: Add one mana of any color that a land an opponent controls could produce.",
+                0, "", "", "rare",
+            ),
+            _row(
+                "Spatial Anomaly", 1, "", "Land",
+                '{T}: Add {C}.\n{4}{R}, {T}, Sacrifice this land: It deals 2 damage to target creature. '
+                'Create a tapped Planet land token named New Planet with "{T}: Add one mana of any color."',
+                0, "", "R", "uncommon",
+            ),
+        ]
+    )
+    names = set(df[dr.useful_land_mask(df, ["U", "B"])]["Name"])
+    assert "Command Tower" in names        # genuinely adds any colour
+    assert "Exotic Orchard" in names       # same idea, different wording
+    assert "Spatial Anomaly" not in names  # "any color" only inside the token it creates

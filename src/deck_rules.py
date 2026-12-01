@@ -107,6 +107,22 @@ def is_token_type(type_line) -> bool:
     return bool(_TOKEN_RE.search(str(type_line or "")))
 
 
+# Rules text quoted inside a card's own text describes a token the card creates,
+# not the card's own abilities - so it must not count towards mana fixing.
+_QUOTED_RE = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')
+_ANY_COLOR_RE = re.compile(r"add (?:one mana of )?any color", re.IGNORECASE)
+
+
+def produces_any_color(oracle_text) -> bool:
+    """True when the card's own rules let it add mana of any colour.
+
+    Quoted token rules are ignored, so a land whose own ability adds {C} but
+    whose created token adds any colour is not treated as a mana fixer.
+    """
+    text = _QUOTED_RE.sub(" ", str(oracle_text or ""))
+    return bool(_ANY_COLOR_RE.search(text))
+
+
 # --------------------------------------------------------------------------
 # Colour identity
 # --------------------------------------------------------------------------
@@ -261,7 +277,7 @@ def useful_land_mask(df: pd.DataFrame, colors: Sequence[str]) -> pd.DataFrame:
     identity = df["color_identity"] if "color_identity" in df.columns else df.get("colors", pd.Series([""] * len(df), index=df.index))
     identity_ok = identity.map(lambda value: parse_colors(value) <= wanted)
     if "oracle_text" in df.columns:
-        any_color = df["oracle_text"].fillna("").str.contains("any color", case=False, na=False, regex=False)
+        any_color = df["oracle_text"].map(produces_any_color)
     else:
         any_color = pd.Series([False] * len(df), index=df.index)
     return is_land & ~is_basic & ~is_token & (identity_ok | any_color)
@@ -271,7 +287,7 @@ def rank_lands(df: pd.DataFrame, colors: Sequence[str]) -> List[str]:
     """Rank playable non-basic lands for a deck.
 
     Coloured producers (identity within the deck's colours) come first, then
-    lands that produce "any color", then colourless utility lands. Within each
+    lands that produce any colour, then colourless utility lands. Within each
     tier the usual deterministic ranking applies, so a common dual still beats a
     mythic colourless utility land.
     """
@@ -289,7 +305,7 @@ def rank_lands(df: pd.DataFrame, colors: Sequence[str]) -> List[str]:
         )
         if identity and identity <= wanted:
             return 0
-        if "any color" in str(row.get("oracle_text", "") or "").lower():
+        if produces_any_color(row.get("oracle_text")):
             return 1
         return 2
 
